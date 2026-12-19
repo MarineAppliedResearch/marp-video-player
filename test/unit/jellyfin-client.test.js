@@ -100,7 +100,7 @@ describe('JellyfinClient login/session', () => {
 });
 
 describe('JellyfinClient#probeMediaSource', () => {
-    test('extracts bitrate, video width/height, and transcode support from the response', async () => {
+    test('extracts bitrate, video width/height, frame rates, audio, and transcode support from the response', async () => {
         global.fetch = jest.fn(async () => ({
             ok: true,
             json: async () => ({
@@ -110,7 +110,7 @@ describe('JellyfinClient#probeMediaSource', () => {
                         SupportsTranscoding: true,
                         MediaStreams: [
                             { Type: 'Audio', Channels: 2 },
-                            { Type: 'Video', Width: 1920, Height: 1080 },
+                            { Type: 'Video', Width: 1920, Height: 1080, RealFrameRate: 10000, AverageFrameRate: 29.97 },
                         ],
                     },
                 ],
@@ -124,7 +124,17 @@ describe('JellyfinClient#probeMediaSource', () => {
 
         const result = await client.probeMediaSource('item-1');
 
-        expect(result).toEqual({ bitrate: 8_000_000, width: 1920, height: 1080, supportsTranscoding: true });
+        // Frame rates and audio are for the light engine (#40), which the
+        // browser's own element gives neither.
+        expect(result).toEqual({
+            bitrate: 8_000_000,
+            width: 1920,
+            height: 1080,
+            supportsTranscoding: true,
+            realFrameRate: 10000,
+            averageFrameRate: 29.97,
+            hasAudio: true,
+        });
     });
 
     test('rejects when not authenticated', async () => {

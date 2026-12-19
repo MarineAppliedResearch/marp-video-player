@@ -28,6 +28,8 @@ import { LocalFileMediaSource } from '../media-source-local.js';
 import { UrlMediaSource } from '../media-source-url.js';
 import { createJellyfinSource } from '../media-source-jellyfin.js';
 import { attachWebView2Bridge } from '../webview2-bridge.js';
+import { NativeVideoEngine, chooseFrameRate, isTouchFirstDevice } from '../native-video-engine.js';
+import { getQualityOptions } from '../quality-options.js';
 import { PLAYER_CSS, STYLE_ELEMENT_ID } from './styles.js';
 import { buildPlayerMarkup } from './markup.js';
 
@@ -171,6 +173,7 @@ export class MarpVideoPlayer {
      * @param {boolean} [options.muted] - Start muted. Default false.
      * @param {number} [options.rawCacheGiB] - Initial raw-cache budget shown in Advanced. Default 3.
      * @param {number} [options.decodedCacheGiB] - Initial decoded-cache budget shown in Advanced. Default 5.
+     * @param {string} [options.engine] - Which engine plays a Jellyfin item: 'webcodecs', 'native' (the browser's own video element, light enough for a phone, forward playback only), or 'auto' -- native on a touch-first device, WebCodecs everywhere else and always under a WebView2 host. Default 'auto'.
      * @param {Function} [options.onLog] - Receives every log line, in addition to the console.
      */
     constructor(container, options = {}) {
@@ -553,6 +556,9 @@ export class MarpVideoPlayer {
      * @returns {Promise<Object|null>} The loaded engine, or null on failure.
      */
     async loadItem(itemId, qualityOption, { startTime } = {}) {
+        if (this._usesNativeEngine()) {
+            return this._loadItemNative(itemId, { startTime });
+        }
         if (!this._checkWebCodecs()) {
             return null;
         }
@@ -606,6 +612,101 @@ export class MarpVideoPlayer {
                 startTime,
             });
 
+            this._afterLoad();
+            return this.engine;
+        } catch (err) {
+            this.log('ERROR loading: ' + err.message);
+            console.error(err);
+            return null;
+        } finally {
+            this._endLoad();
+        }
+    }
+
+    /**
+     * Whether a Jellyfin item plays through the light engine (#40).
+     *
+     * A phone cannot hold the WebCodecs engine's decoded units, so 'auto'
+     * picks the browser's own element on a touch-first device. A WebView2
+     * host is a desktop application with its own contract, so it always
+     * keeps the WebCodecs engine.
+     *
+     * @private
+     * @returns {boolean} True for the light engine.
+     */
+    _usesNativeEngine() {
+        const choice = this.options.engine || 'auto';
+        if (choice === 'native') {
+            return true;
+        }
+        if (choice !== 'auto' || this.options.webview2Bridge) {
+            return false;
+        }
+        return isTouchFirstDevice(window);
+    }
+
+    /**
+     * Loads a Jellyfin item into the light engine: the original file,
+     * played by the browser itself and painted onto the canvas.
+     *
+     * Always the original file, whatever tier was asked for. The browser
+     * plays a transcode exactly as Jellyfin sends it, and Jellyfin can start
+     * a transcode up to ten seconds from where it labels it (#20), which
+     * only the WebCodecs engine corrects -- so on a transcode the picture
+     * would not be from the time shown, and boxes drawn against it would
+     * miss. The original file's frames carry their own times.
+     *
+     * @private
+     * @async
+     * @param {string} itemId - Jellyfin item id.
+     * @param {Object} [options]
+     * @param {number} [options.startTime] - Seconds to open at. Default 0.
+     * @returns {Promise<Object|null>} The loaded engine, or null on failure.
+     */
+    async _loadItemNative(itemId, { startTime } = {}) {
+        if (!this.jellyfinClient.isAuthenticated()) {
+            this.log('ERROR: sign in to a Jellyfin server first (Settings > Server / Login).');
+            return null;
+        }
+
+        this._beginLoad();
+
+        try {
+            this.log(`Loading ${itemId} (original file, browser's own player) ...`);
+            this._closeCurrentEngine();
+
+            const source = await this.jellyfinClient.probeMediaSource(itemId);
+            const fps = chooseFrameRate(source.realFrameRate, source.averageFrameRate);
+            if (!Number.isFinite(fps)) {
+                throw new Error('Jellyfin reports no frame rate for this item, so frames cannot be stepped.');
+            }
+
+            // Only the original is offered: see above for why not a transcode.
+            const options = getQualityOptions(source).filter((option) => option.directPlay);
+            this.currentQualityOption = options[0];
+            this.currentItemId = itemId;
+            this.buildQualityOptionsMenu(options, this.currentQualityOption);
+            if (this.el.itemId) {
+                this.el.itemId.value = itemId;
+            }
+
+            const client = this.jellyfinClient;
+            const engine = new NativeVideoEngine({
+                canvas: this.el.canvas,
+                host: this.el.canvas.parentElement,
+                url: `${client.serverUrl}/Videos/${encodeURIComponent(itemId)}/stream?static=true&api_key=${encodeURIComponent(client.accessToken)}`,
+                fps,
+                hasAudio: source.hasAudio,
+                document: this.document,
+            });
+            try {
+                await engine.load(startTime);
+            } catch (err) {
+                engine.close();
+                throw err;
+            }
+
+            this.engine = engine;
             this._afterLoad();
             return this.engine;
         } catch (err) {
@@ -1180,16 +1281,20 @@ export class MarpVideoPlayer {
      * the hotkeys and the manual override input both go through.
      *
      * @param {number} rate - New playback rate; negative plays in reverse.
-     * @returns {void}
+     * @returns {boolean} True if the engine took the rate (the light engine refuses reverse).
      */
     setPlaybackRate(rate) {
         if (!this.engine) {
-            return;
+            return false;
         }
         this.engine.playbackRate = rate;
-        this.el.speed.textContent = `${rate}x`;
-        this.el.speedInput.value = String(rate);
-        this.log(`playbackRate set to ${rate}`);
+        // Read back rather than echo: the light engine refuses a reverse
+        // rate, and the readout must show what is actually playing.
+        const applied = this.engine.playbackRate;
+        this.el.speed.textContent = `${applied}x`;
+        this.el.speedInput.value = String(applied);
+        this.log(applied === rate ? `playbackRate set to ${rate}` : `playbackRate ${rate} refused; still ${applied}`);
+        return applied === rate;
     }
 
     /**
@@ -1246,8 +1351,11 @@ export class MarpVideoPlayer {
             return;
         }
 
+        // A refused (reverse) rate must not start forward playback instead.
         this.setPlaybackRate(stepped);
-        this.engine.play();
+        if (this.engine.playbackRate === stepped) {
+            this.engine.play();
+        }
     }
 
     /**
@@ -1829,12 +1937,15 @@ export class MarpVideoPlayer {
             if (rate !== undefined) {
                 event.preventDefault();
                 this.setPlaybackRate(rate);
+                const applied = this.engine.playbackRate === rate;
                 // A speed hotkey always starts playback: these keys are for
                 // actively scrubbing at that rate, not arming a rate for
                 // later. Scoped to the hotkeys, so the manual override
                 // input's own behaviour (set rate, leave play state alone)
-                // is unchanged.
-                this.engine.play();
+                // is unchanged. A refused reverse rate starts nothing.
+                if (applied) {
+                    this.engine.play();
+                }
             }
         });
     }

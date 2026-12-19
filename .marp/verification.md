@@ -1,44 +1,29 @@
-# Verification — inference watch player
+---
+task: MarineAppliedResearch/marp-video-player#40
+---
 
-## Approved scope
+## What was run
 
-The human approved the watch-mode portions of this plan on 2026-09-14.
+| Requirement | Test | Tier | Result |
+| --- | --- | --- | --- |
+| R1 | `native-video-engine.test.js` › choosing the engine; `phone-engine.spec.js` (both) | unit, browser | pass |
+| R2 | `native-video-engine.test.js` › NativeVideoEngine | unit | pass |
+| R3 | `phone-engine.spec.js` › seeks to frames 100, 249, 250, 251, 749, 990: the frame read back from the canvas pixels equals the frame reported | browser, emulated Pixel 7 | pass |
+| R4 | `phone-engine.spec.js` › steps across the keyframe at 500, both ways | browser | pass |
+| R5 | unit: rate refused; shuttle does not start forward play. browser: `setPlaybackRate(-1)` leaves it paused and forward | unit, browser | pass |
+| R6 | `phone-engine.spec.js` › VideoFrames created on the page: 0 | browser | pass |
+| R7 | `npx jest` | unit | 340 pass (315 existing + 25 new) |
 
-## Automated checks
+The browser test was shown to fail: with the seek nudge set to land 20 ms early it failed at
+"seek to frame 100" (reported and painted both one frame off).
 
-- **R2-R5** — Run `test/unit/live-frame-presenter.test.js`.
-- **R6** — Run the production build and host pack.
-
-## System checks
-
-- **R1-R7** — Exercise this player through a real watched inference job as described in the
-  worker verification plan.
+`phone-engine.spec.js` makes its clip with ffmpeg and fakes Jellyfin on the test server's own
+origin, so it needs no server.
 
 ## Not covered
 
-- Installer, distribution, activation, updates, volunteer controls, and remote viewing.
-
-## Results
-
-- **Presenter unit test — PASS.** `2 passed`.
-- **Production build and offline host pack — PASS.** All three bundles built and the host
-  archive contains `live.html`; the build reports one pre-existing duplicate `onUnitReady`
-  warning in `src/audio-output.js`.
-- **Real watched inference — PASS.** The player acknowledged all 300 frames from the real
-  API/Jellyfin/GPU run. The visible run took 24.20 s (12.39 fps), versus 8.75 s headless,
-  and produced the same 20,992-byte scientific artifact with SHA-256
-  `78a42ec94592689391e2e92e8cc1db2004a841bc35da88b3714fd10dc4cee1e1`.
-- **Concurrent full-video presentation — PASS.** Two full Dive 14 ranges completed together
-  with `rockfish5`, followed by two full ranges with `Star4` (29,062 and 24,820 frames). A
-  focused display-only regression also presented 900 annotated frames in each of two windows
-  at 30 fps and closed both windows at completion.
-- **Restore and occlusion handling — implemented.** The live page redraws its latest packet on
-  focus, visibility restoration, and `pageshow`; acknowledgement uses the synchronous canvas
-  update so a covered fullscreen window does not wait on a suspended animation callback.
-- **Final focused check — PASS.** `test/unit/live-frame-presenter.test.js`: `2 passed`; the
-  production build completed with the same pre-existing duplicate `onUnitReady` warning.
-- **Installed laptop display — PASS.** Installer v17 used this player for API job 219. The
-  watched CUDA run displayed real video, boxes, labels, model/job status, and progress at
-  approximately 17 fps, then the API recorded all 1,000 requested frames as succeeded.
-- **Render proof retained.** The diagnostic render-proof endpoint remains available for the
-  next-computer rollout so a remote operator can distinguish host launch from canvas paint.
+- **A real phone.** Emulation gives a phone's screen, touch and user agent, not its memory
+  limit or its hardware decoder. Whether the freezing stops is only settled on a phone.
+- iOS Safari: not available here.
+- The full browser suite was not run (end of phase, and it logs in to the live Jellyfin to
+  check fixtures).
