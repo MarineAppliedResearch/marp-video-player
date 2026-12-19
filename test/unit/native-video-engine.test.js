@@ -181,6 +181,51 @@ describe('NativeVideoEngine', () => {
         expect(seen[0].width).toBe(1920);
     });
 
+    test('a seek the browser sends no frame callback for is still painted, at its frame', async () => {
+        jest.useFakeTimers();
+        try {
+            const { engine, video, drawn } = await loaded(94.44);
+            const seen = [];
+            engine.requestVideoFrameCallback((now, metadata) => seen.push(metadata.rawFrameTime));
+
+            engine.currentTime = 94.4;
+            video.fire('seeking');
+            video.present(94.4);
+            video.fire('seeked');
+            jest.runAllTimers();
+            expect(seen).toEqual([94.4]);
+
+            // Back onto the opening frame: the element lands, and no callback comes.
+            engine.requestVideoFrameCallback((now, metadata) => seen.push(metadata.rawFrameTime));
+            engine.currentTime = 94.44;
+            video.currentTime = 94.441;
+            video.fire('seeking');
+            video.fire('seeked');
+            jest.runAllTimers();
+
+            expect(seen).toEqual([94.4, 94.44]);
+            expect(engine.currentTime).toBe(94.44);
+            expect(drawn).toHaveLength(3);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('a seek the browser does call back for is painted once, not twice', async () => {
+        jest.useFakeTimers();
+        try {
+            const { engine, video, drawn } = await loaded(0);
+            engine.currentTime = 4;
+            video.fire('seeking');
+            video.present(4);
+            video.fire('seeked');
+            jest.runAllTimers();
+            expect(drawn).toHaveLength(2);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('frame callbacks are one-shot, and can be cancelled', async () => {
         const { engine, video } = await loaded(0);
         const kept = jest.fn();

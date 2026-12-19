@@ -204,6 +204,35 @@ test.describe('on a phone', () => {
         expect(after.painted, 'two seconds of play moved the picture on').toBeGreaterThan(before.painted + 25);
         expect(after.painted).toBe(after.reported);
 
+        // A seek made from inside a frame callback still paints. MARP_API's video page
+        // lands on a moment this way -- a frame short first, then onto it from the
+        // callback for that frame -- and the browser sends no frame callback for the
+        // second seek when it lands on a frame it showed a moment before.
+        // The page's own order: open the video at the frame, then at once a frame
+        // short, and back onto it from the callback for that frame.
+        const landed = await page.evaluate(async ({ fps, item }) => {
+            const engine = await window.player.loadItem(item, null, { startTime: 300 / fps });
+            return new Promise((resolve) => {
+                const seen = [];
+                const timer = setTimeout(() => resolve(seen), 5_000);
+                const onFrame = (now, metadata) => {
+                    seen.push(Math.round(metadata.rawFrameTime * fps));
+                    if (seen.length === 1) engine.currentTime = 300 / fps;
+                    if (seen.length === 2) {
+                        clearTimeout(timer);
+                        resolve(seen);
+                        return;
+                    }
+                    engine.requestVideoFrameCallback(onFrame);
+                };
+                engine.requestVideoFrameCallback(onFrame);
+                engine.currentTime = 299 / fps;
+            });
+        }, { fps: FPS, item: ITEM_ID });
+        expect(landed, 'a frame short, then back onto the opening frame from the callback').toEqual([299, 300]);
+        const settled = await page.evaluate(() => window.marpVideo.currentTime);
+        expect(Math.round(settled * FPS)).toBe(300);
+
         // R6: nothing on the page created a VideoFrame.
         expect(await page.evaluate(() => window.__videoFramesMade), 'R6: no decoded frames held by the player').toBe(0);
     });

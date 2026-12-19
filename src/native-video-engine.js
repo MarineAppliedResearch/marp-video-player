@@ -36,6 +36,17 @@ const SHADING_BLOCK_SECONDS = 10;
  */
 const SEEK_NUDGE_SECONDS = 0.001;
 
+/**
+ * How long after a seek lands to wait for the browser's frame callback before painting
+ * anyway, in ms.
+ *
+ * Chrome does not always call requestVideoFrameCallback for a seek that lands on a frame
+ * it showed a moment earlier. Seen on MARP_API's video page, which opens on a moment,
+ * seeks a frame short and seeks back from the callback for that frame: the element was on
+ * the right frame and nothing repainted the canvas, so the picture stayed a frame short.
+ */
+const SEEK_PAINT_GRACE_MS = 120;
+
 /** How long the first picture may take to appear before the load is called failed, in ms. */
 const FIRST_FRAME_TIMEOUT_MS = 60_000;
 
@@ -114,6 +125,7 @@ export class NativeVideoEngine {
         this._context = canvas.getContext('2d');
 
         this._wireVideoEvents();
+        this._paintAfterSeekIfNeeded();
         video.src = url;
     }
 
@@ -404,6 +416,7 @@ export class NativeVideoEngine {
      */
     _startFrameLoop() {
         const video = this._video;
+        this._loopStarted = true;
         const onFrame = (now, metadata) => {
             if (this._closed) {
                 return;
@@ -455,6 +468,30 @@ export class NativeVideoEngine {
                 console.error('marpVideo frame callback threw', err);
             }
         }
+    }
+
+    /**
+     * Paints the landed frame when a seek ends and the browser sent no frame callback for
+     * it (see SEEK_PAINT_GRACE_MS). The time is the seek's own, snapped to the frame it
+     * falls in: the element reports no frame time without a callback.
+     *
+     * @private
+     */
+    _paintAfterSeekIfNeeded() {
+        const video = this._video;
+        let paintsAtSeek = 0;
+        video.addEventListener('seeking', () => {
+            paintsAtSeek = this._presentedFrames;
+        });
+        video.addEventListener('seeked', () => {
+            setTimeout(() => {
+                if (this._closed || video.seeking || this._presentedFrames !== paintsAtSeek || !this._loopStarted) {
+                    return;
+                }
+                const frame = Math.floor(video.currentTime * this.fps + 1e-6);
+                this._paint(frame / this.fps);
+            }, SEEK_PAINT_GRACE_MS);
+        });
     }
 
     /**
