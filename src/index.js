@@ -33,6 +33,7 @@ import { getQualityOptions } from './quality-options.js';
 import { PLAYER_CSS } from './ui/styles.js';
 import { encodeSegmentStates, encodeSegmentGeometry, SEGMENT_FETCHED, SEGMENT_DECODED, SEGMENT_PINNED } from './segment-encoding.js';
 import { createMarpLiveFramePresenter, LiveFramePresenter } from './live-frame-presenter.js';
+import { NativeVideoEngine, isTouchFirstDevice } from './native-video-engine.js';
 
 /**
  * This build's version, matching the published package version.
@@ -72,4 +73,6 @@ export {
     SEGMENT_PINNED,
     createMarpLiveFramePresenter,
     LiveFramePresenter,
+    NativeVideoEngine,
+    isTouchFirstDevice,
 };
