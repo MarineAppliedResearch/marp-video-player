@@ -421,7 +421,13 @@ export class NativeVideoEngine {
             if (this._closed) {
                 return;
             }
-            this._paint(metadata.mediaTime);
+            // A frame shown while a seek is under way is from before it: a late
+            // callback for the last seek, which the seek fallback may already
+            // have painted. Answering with it would report the old frame for the
+            // new seek (seen as frame 749 reported for a seek to 990).
+            if (!video.seeking) {
+                this._paint(metadata.mediaTime);
+            }
             video.requestVideoFrameCallback(onFrame);
         };
         video.requestVideoFrameCallback(onFrame);
