@@ -125,11 +125,12 @@ export const PLAYER_CSS = `
     transform-origin: 0 0;
 }
 
-/* The zoom level while zoomed in, and the way back to the whole picture. */
+/* The zoom level while zoomed in, and the way back to the whole picture. Top left:
+   MARP_API's video page keeps its observation panel in the top right. */
 .marp-player .marp-zoom-chip {
     position: absolute;
     top: 10px;
-    right: 10px;
+    left: 10px;
     z-index: 6;
     padding: 4px 10px;
     border: 1px solid var(--border-green);
