@@ -265,6 +265,12 @@ export class JellyfinClient {
             width: (videoStream && videoStream.Width) || 0,
             height: (videoStream && videoStream.Height) || 0,
             supportsTranscoding: Boolean(mediaSource.SupportsTranscoding),
+            // For the light engine (#40), which plays through the browser's
+            // own element: it reports no frame rate to step by, and no
+            // audio track to decide whether a volume control means anything.
+            realFrameRate: (videoStream && videoStream.RealFrameRate) || 0,
+            averageFrameRate: (videoStream && videoStream.AverageFrameRate) || 0,
+            hasAudio: (mediaSource.MediaStreams || []).some((stream) => stream.Type === 'Audio'),
             // Jellyfin identifies a playback report by these, and this probe
             // is already the PlaybackInfo call that produces them -- the
             // Direct Play path has no other negotiation to take them from.
