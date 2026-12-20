@@ -24,7 +24,7 @@ Zoom in on part of the video, on a desktop and on a phone, in the player itself 
 
 - [x] **A1 · product/UI · blocking**: answered 2026-12-19. Isaac: "Make an issue for this and solve it for both desktop and phone", on the controls proposed: wheel and pinch zoom, drag pan, and a reset.
 - [x] **A2 · product/UI**: the reset chip sits in the picture's top left corner (the video page's observation panel is in the top right), not in the controls row, because the controls row only just fits a phone (#33).
-- [ ] **A3 · product/UI · blocking**: on the video page a plain drag already draws a new box. Built: the plain drag still draws, the middle or right mouse button moves the zoomed picture, and two fingers on a phone. Isaac to confirm, or choose a plain drag that moves the picture once zoomed in.
+- [x] **A3 · product/UI · blocking**: answered 2026-12-19, keep it as built (Isaac: "A"). On the video page a plain drag already draws a new box. Built: the plain drag still draws, the middle or right mouse button moves the zoomed picture, and two fingers on a phone. Isaac to confirm, or choose a plain drag that moves the picture once zoomed in.
 
 ## Decisions
 
