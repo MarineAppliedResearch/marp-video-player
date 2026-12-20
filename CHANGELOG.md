@@ -3,6 +3,21 @@
 Notable changes to marp-video-player. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0]
+
+### Added
+- On a phone or tablet, a Jellyfin item plays through the browser's own video
+  element instead of the WebCodecs engine. The WebCodecs engine keeps whole
+  decoded units in memory -- about 3 GB on an original 1080p file, whatever
+  budget it is given -- which froze phones. The browser's element decodes in
+  hardware and keeps a few frames. It plays the original file, so frame times
+  stay exact, and paints onto the same canvas, so overlays drawn over it are
+  unchanged. Reverse playback is not offered there; stepping a frame is a seek.
+  Desktops and WebView2 hosts keep the WebCodecs engine.
+- `engine` option: `'auto'` (default), `'webcodecs'` or `'native'`.
+- `probeMediaSource` also returns `realFrameRate`, `averageFrameRate` and
+  `hasAudio`.
+
 ## [0.6.0]
 
 ### Fixed
