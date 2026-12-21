@@ -70,7 +70,10 @@ export function buildPlayerMarkup(options = {}) {
                         </div>`;
 
     return `
-        <canvas id="canvas" class="marp-canvas" width="960" height="540"></canvas>
+        <div class="marp-viewport">
+            <canvas id="canvas" class="marp-canvas" width="960" height="540"></canvas>
+        </div>
+        <button id="zoomChip" class="marp-zoom-chip marp-hidden" type="button" aria-label="Reset zoom"></button>
         <img id="placeholderLogo" class="marp-logo" src="${escapeAttribute(logoDataUri)}" alt="">
 
         <div id="centerPlayOverlay" class="marp-center-overlay marp-hidden">

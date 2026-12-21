@@ -34,6 +34,7 @@ import { PLAYER_CSS } from './ui/styles.js';
 import { encodeSegmentStates, encodeSegmentGeometry, SEGMENT_FETCHED, SEGMENT_DECODED, SEGMENT_PINNED } from './segment-encoding.js';
 import { createMarpLiveFramePresenter, LiveFramePresenter } from './live-frame-presenter.js';
 import { NativeVideoEngine, isTouchFirstDevice } from './native-video-engine.js';
+import { MAX_ZOOM, zoomRect } from './ui/zoom.js';
 
 /**
  * This build's version, matching the published package version.
@@ -75,4 +76,6 @@ export {
     LiveFramePresenter,
     NativeVideoEngine,
     isTouchFirstDevice,
+    MAX_ZOOM,
+    zoomRect,
 };
