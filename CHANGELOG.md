@@ -3,6 +3,25 @@
 Notable changes to marp-video-player. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0]
+
+### Added
+- Zoom in on the picture. The wheel zooms about the pointer, up to 8x; on a
+  phone a pinch zooms, even over something the page handles itself. A drag
+  moves the zoomed picture where the page leaves the press to the player, and
+  the middle or right mouse button moves it anywhere -- for a page where a
+  plain drag means something else, as on MARP_API's video page, where it
+  draws a box. A drag or pinch is never a click. A chip in the top left shows
+  the zoom and puts the whole picture back. The zoom holds through play,
+  steps and seeks, and resets when another video opens.
+- `getZoom()`, `setZoom()` and `resetZoom()` on the player, a bubbling
+  `marpzoom` event on its root, and `zoomRect` for a host mapping its own
+  rectangles onto the zoomed picture.
+
+### Fixed
+- The phone engine no longer reports a frame shown while a seek is still
+  under way, which could answer a seek with the frame before it.
+
 ## [0.7.0]
 
 ### Added
