@@ -211,6 +211,21 @@ describe('NativeVideoEngine', () => {
         }
     });
 
+    test('a late frame callback from before a seek is not reported as the seek\'s frame', async () => {
+        const { engine, video } = await loaded(29.96);
+        const seen = [];
+        engine.requestVideoFrameCallback((now, metadata) => seen.push(metadata.rawFrameTime));
+
+        engine.currentTime = 39.6;
+        video.seeking = true;
+        video.present(29.96);
+        expect(seen).toEqual([]);
+
+        video.seeking = false;
+        video.present(39.6);
+        expect(seen).toEqual([39.6]);
+    });
+
     test('a seek the browser does call back for is painted once, not twice', async () => {
         jest.useFakeTimers();
         try {

@@ -24,44 +24,12 @@
  * @fileoverview Browser tests for the phone engine.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test, expect, devices } from '@playwright/test';
-
-/** This file's directory. ESM has no __dirname. */
-const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** Made by ensureClip(); 40 s at 25 fps, a keyframe every 10 s (like the original dives). */
-const CLIP_NAME = 'frame-number-360p25.mp4';
-const CLIP = join(HERE, '..', '..', '.test-media', CLIP_NAME);
-const FPS = 25;
-const FRAMES = 1000;
+import { CLIP_NAME, FPS, ensureClip } from './frame-number-clip.mjs';
 
 /** Where the fake Jellyfin lives: under the test server's own origin, so no CORS. */
 const FAKE_SERVER_PATH = '/fake-jellyfin';
 const ITEM_ID = 'frame-number-item';
-
-/** Paints the frame number as ten 64-px blocks, bit i in block i: white is 1. */
-function ensureClip() {
-    if (existsSync(CLIP)) {
-        return;
-    }
-    mkdirSync(dirname(CLIP), { recursive: true });
-    try {
-        execFileSync('ffmpeg', [
-            '-v', 'error', '-y',
-            '-f', 'lavfi', '-i', `color=c=black:s=640x360:r=${FPS}:d=${FRAMES / FPS}`,
-            '-vf', "geq=lum='16+219*mod(floor(N/pow(2,floor(X/64))),2)':cb=128:cr=128,format=yuv420p",
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
-            '-g', '250', '-keyint_min', '250', '-sc_threshold', '0',
-            '-movflags', '+faststart', CLIP,
-        ]);
-    } catch (err) {
-        throw new Error(`Could not make ${CLIP_NAME} with ffmpeg (is it on PATH?): ${err.message}`);
-    }
-}
 
 /**
  * Answers the light engine's two Jellyfin requests from the clip.

@@ -107,11 +107,51 @@ export const PLAYER_CSS = `
     pointer-events: none;
 }
 
+/* The picture's area. It clips the zoomed canvas (#44) to the player, which
+   the root cannot do itself: the settings menu opens past the root's edge. */
+.marp-player .marp-viewport {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
 .marp-player .marp-canvas {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
+    /* A zoom is a scale from this corner and then a move: see ui/zoom.js. */
+    transform-origin: 0 0;
+}
+
+/* The zoom level while zoomed in, and the way back to the whole picture. Top left:
+   MARP_API's video page keeps its observation panel in the top right. */
+.marp-player .marp-zoom-chip {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 6;
+    padding: 4px 10px;
+    border: 1px solid var(--border-green);
+    border-radius: 999px;
+    background: rgba(1, 5, 13, 0.72);
+    color: var(--green-300);
+    font: 600 13px/1.2 system-ui, sans-serif;
+    cursor: pointer;
+}
+
+.marp-player .marp-zoom-chip.marp-hidden {
+    display: none;
+}
+
+/* Zoomed in, a drag on the picture moves it. */
+.marp-player.marp-zoomed .marp-viewport {
+    cursor: grab;
+}
+
+.marp-player.marp-panning .marp-viewport {
+    cursor: grabbing;
 }
 
 .marp-player .marp-live-status {

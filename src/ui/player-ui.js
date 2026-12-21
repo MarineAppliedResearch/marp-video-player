@@ -30,6 +30,7 @@ import { createJellyfinSource } from '../media-source-jellyfin.js';
 import { attachWebView2Bridge } from '../webview2-bridge.js';
 import { NativeVideoEngine, chooseFrameRate, isTouchFirstDevice } from '../native-video-engine.js';
 import { getQualityOptions } from '../quality-options.js';
+import { NO_ZOOM, clampZoom, zoomAt, panBy, pinchTo, zoomTransform } from './zoom.js';
 import { PLAYER_CSS, STYLE_ELEMENT_ID } from './styles.js';
 import { buildPlayerMarkup } from './markup.js';
 
@@ -76,6 +77,12 @@ const SEGMENT_SHADING_INTERVAL_MS = 250;
 
 /** Bytes per GiB, for the cache-budget inputs. */
 const BYTES_PER_GIB = 1024 * 1024 * 1024;
+
+/** How far a press must move before it is a drag of the zoomed picture rather than a click, in CSS px. */
+const PAN_SLOP_PX = 6;
+
+/** How much one notch of a mouse wheel zooms (about a fifth); trackpads send smaller steps and zoom less. */
+const WHEEL_ZOOM_PER_PIXEL = 0.0018;
 
 /**
  * Injects the player stylesheet into a document, at most once.
@@ -296,6 +303,8 @@ export class MarpVideoPlayer {
         /** @private Every element this UI touches, by scoped class. */
         this.el = {
             canvas: root.querySelector('.marp-canvas'),
+            viewport: root.querySelector('.marp-viewport'),
+            zoomChip: root.querySelector('.marp-zoom-chip'),
             logo: root.querySelector('.marp-logo'),
             centerOverlay: root.querySelector('.marp-center-overlay'),
             centerPlay: root.querySelector('.marp-center-play'),
@@ -433,11 +442,271 @@ export class MarpVideoPlayer {
         this.engine.close();
         this.engine = null;
 
+        // A zoom belongs to the video it was made on (#44).
+        this.resetZoom();
+
         // The picture belonged to that engine. Left up, a spinner over the
         // last frame of the previous video reads as "still playing that one"
         // rather than "loading the next one". Cleared only once the engine
         // that draws it is gone, or its render loop would paint over this.
         this._clearPicture();
+    }
+
+    /**
+     * The zoom on the picture (#44): `{scale, x, y}`, where the canvas is
+     * scaled by `scale` from its top left and moved by `x` and `y`, fractions
+     * of its own size. A host drawing over the picture maps its own
+     * coordinates with `zoomRect` from `ui/zoom.js`, or the same arithmetic.
+     *
+     * @returns {{scale: number, x: number, y: number}} The zoom now; `{1, 0, 0}` is the whole picture.
+     */
+    getZoom() {
+        return { ...(this._zoom || NO_ZOOM) };
+    }
+
+    /**
+     * Sets the zoom, kept inside its limits, and tells the page.
+     *
+     * Every change fires a `marpzoom` event on the player's root element,
+     * bubbling, with the new zoom as its `detail` -- the cue for a host to
+     * redraw anything it draws over the picture while the video is paused.
+     *
+     * @param {{scale: number, x: number, y: number}} zoom - The zoom to show.
+     * @returns {{scale: number, x: number, y: number}} The zoom applied.
+     */
+    setZoom(zoom) {
+        const next = clampZoom(zoom || NO_ZOOM);
+        const before = this._zoom || NO_ZOOM;
+        this._zoom = next;
+        this.el.canvas.style.transform = zoomTransform(next);
+        const zoomed = next.scale > 1;
+        this.root.classList.toggle('marp-zoomed', zoomed);
+        this.el.zoomChip.classList.toggle('marp-hidden', !zoomed);
+        this.el.zoomChip.textContent = `${next.scale.toFixed(1)}\u00d7  \u2715`;
+        if (next.scale !== before.scale || next.x !== before.x || next.y !== before.y) {
+            const view = this.document.defaultView;
+            const ZoomEvent = (view && view.CustomEvent) || globalThis.CustomEvent;
+            this.root.dispatchEvent(new ZoomEvent('marpzoom', { bubbles: true, detail: { ...next } }));
+        }
+        return { ...next };
+    }
+
+    /**
+     * Back to the whole picture.
+     *
+     * @returns {{scale: number, x: number, y: number}} The zoom applied.
+     */
+    resetZoom() {
+        return this.setZoom(NO_ZOOM);
+    }
+
+    /**
+     * Wheel, drag and pinch on the picture (#44).
+     *
+     * Only on presses the page has left for the player: a host that handles
+     * a press itself -- MARP_API's video page, on a box -- stops it before it
+     * arrives, so dragging a box never moves the picture. A press that moves
+     * less than PAN_SLOP_PX is still a click, and plays or pauses as before.
+     *
+     * @private
+     * @returns {void}
+     */
+    _wireZoomInput() {
+        const viewport = this.el.viewport;
+        // The browser's own pinch-zoom and scrolling would take the gesture first -- on the
+        // paused layer too, which covers the picture whenever it is paused.
+        viewport.style.touchAction = 'none';
+        this.el.centerOverlay.style.touchAction = 'none';
+
+        // Is this press on the picture, rather than on a control laid over it? The paused
+        // layer and its play symbol count as picture: they cover it.
+        const onPicture = (target) =>
+            viewport.contains(target) || this.el.centerOverlay.contains(target);
+
+        // A point as fractions of the picture area, unzoomed.
+        const fraction = (clientX, clientY) => {
+            const box = viewport.getBoundingClientRect();
+            return {
+                x: box.width ? (clientX - box.left) / box.width : 0,
+                y: box.height ? (clientY - box.top) / box.height : 0,
+                width: box.width,
+                height: box.height,
+            };
+        };
+
+        this.root.addEventListener('wheel', (event) => {
+            if (!this.engine || !onPicture(event.target)) {
+                return;
+            }
+            event.preventDefault();
+            // Lines and pages are a mouse; pixels are usually a trackpad.
+            const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
+            const at = fraction(event.clientX, event.clientY);
+            this.setZoom(zoomAt(this.getZoom(), Math.exp(-pixels * WHEEL_ZOOM_PER_PIXEL), at.x, at.y));
+        }, { passive: false });
+
+        // A press on a control laid over the picture keeps it.
+        const onControl = (target) => Boolean(target && target.closest
+            && target.closest('.marp-controls-bar, .marp-settings-menu, .marp-zoom-chip'));
+        const inside = (event) => {
+            const box = viewport.getBoundingClientRect();
+            return event.clientX >= box.left && event.clientX <= box.right
+                && event.clientY >= box.top && event.clientY <= box.bottom;
+        };
+
+        let drag = null;
+        let pinch = null;
+        let swallowClick = false;
+
+        // Fingers on the picture, by id, for a pinch. Watched on the document, ahead of
+        // everything: a pinch must zoom even when a finger lands on something the page
+        // handles itself -- a box on MARP_API's video page claims a touch for moving the box.
+        const fingers = new Map();
+        const startPinch = () => {
+            const [a, b] = [...fingers.values()];
+            const mid = fraction((a.x + b.x) / 2, (a.y + b.y) / 2);
+            pinch = { start: this.getZoom(), mid, spread: Math.hypot(a.x - b.x, a.y - b.y) };
+            drag = null;
+            swallowClick = true;
+        };
+        const doc = this.document;
+        doc.addEventListener('pointerdown', (event) => {
+            if (event.pointerType !== 'touch' || !this.engine || !inside(event) || onControl(event.target)) {
+                return;
+            }
+            fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (fingers.size === 2) {
+                startPinch();
+            }
+        }, true);
+        doc.addEventListener('pointermove', (event) => {
+            if (!fingers.has(event.pointerId)) {
+                return;
+            }
+            fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pinch && fingers.size >= 2) {
+                const [a, b] = [...fingers.values()];
+                const mid = fraction((a.x + b.x) / 2, (a.y + b.y) / 2);
+                this.setZoom(pinchTo(pinch.start, pinch.mid, pinch.spread, mid, Math.hypot(a.x - b.x, a.y - b.y)));
+            }
+        }, true);
+        const liftFinger = (event) => {
+            if (!fingers.delete(event.pointerId)) {
+                return;
+            }
+            if (fingers.size < 2 && pinch) {
+                pinch = null;
+                // A pinch ends with one finger still down: it carries on as a drag from here.
+                if (fingers.size === 1) {
+                    const [rest] = [...fingers.entries()];
+                    drag = { id: rest[0], x: rest[1].x, y: rest[1].y, lastX: rest[1].x, lastY: rest[1].y, moving: true };
+                }
+            }
+        };
+        doc.addEventListener('pointerup', liftFinger, true);
+        doc.addEventListener('pointercancel', liftFinger, true);
+
+        // A drag moves the zoomed picture: any button on a press the page has left for the
+        // player, and the middle or right button anywhere on the picture -- the way to move
+        // it on a page where a plain drag means something else, like drawing a box.
+        this.root.addEventListener('pointerdown', (event) => {
+            if (!this.engine || pinch || !onPicture(event.target) || onControl(event.target)) {
+                return;
+            }
+            drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moving: false, early: false };
+        });
+        doc.addEventListener('pointerdown', (event) => {
+            if (event.pointerType !== 'mouse' || (event.button !== 1 && event.button !== 2)
+                || !this.engine || !inside(event) || onControl(event.target) || this.getZoom().scale === 1) {
+                return;
+            }
+            // Ahead of the page, so a box beneath does not take it; the middle button's own
+            // autoscroll is turned off.
+            event.preventDefault();
+            event.stopPropagation();
+            drag = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moving: false, button: event.button, early: true };
+        }, true);
+
+        // A middle or right drag is followed ahead of the page; a plain one on the root, after
+        // it, so a page that claims the drag -- MARP_API's video page drawing a new box, which
+        // decides within 4 px, inside PAN_SLOP_PX -- stops the moves before they reach here.
+        const moveDrag = (event) => {
+            if (!drag || event.pointerId !== drag.id || pinch) {
+                return;
+            }
+            const dx = event.clientX - drag.lastX;
+            const dy = event.clientY - drag.lastY;
+            drag.lastX = event.clientX;
+            drag.lastY = event.clientY;
+            if (this.getZoom().scale === 1) {
+                return;
+            }
+            if (!drag.moving && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < PAN_SLOP_PX) {
+                return;
+            }
+            if (!drag.moving) {
+                drag.moving = true;
+                swallowClick = true;
+                this.root.classList.add('marp-panning');
+                try {
+                    viewport.setPointerCapture(event.pointerId);
+                } catch {
+                    // Capture is a nicety: the drag works without it inside the player.
+                }
+            }
+            const box = viewport.getBoundingClientRect();
+            if (box.width && box.height) {
+                this.setZoom(panBy(this.getZoom(), dx / box.width, dy / box.height));
+            }
+        };
+        doc.addEventListener('pointermove', (event) => {
+            if (drag && drag.early) moveDrag(event);
+        }, true);
+        this.root.addEventListener('pointermove', (event) => {
+            if (drag && !drag.early) moveDrag(event);
+        });
+
+        const endDrag = (event) => {
+            if (!drag || event.pointerId !== drag.id) {
+                return;
+            }
+            // A right-button drag is not a request for the menu.
+            if (drag.button === 2 && drag.moving) {
+                const swallowMenu = (menuEvent) => {
+                    menuEvent.preventDefault();
+                    menuEvent.stopPropagation();
+                };
+                doc.addEventListener('contextmenu', swallowMenu, { capture: true, once: true });
+                setTimeout(() => doc.removeEventListener('contextmenu', swallowMenu, true), 300);
+            }
+            drag = null;
+            this.root.classList.remove('marp-panning');
+        };
+        doc.addEventListener('pointerup', endDrag, true);
+        doc.addEventListener('pointercancel', endDrag, true);
+
+        // A drag or a pinch is not also a click: it must not play or pause the video.
+        this.root.addEventListener('click', (event) => {
+            if (!swallowClick) {
+                return;
+            }
+            swallowClick = false;
+            if (onPicture(event.target)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
+        // Cleared on the next press, so a drag that produced no click cannot swallow a later one.
+        this.root.addEventListener('pointerdown', () => {
+            if (fingers.size <= 1 && !pinch) {
+                swallowClick = false;
+            }
+        }, true);
+
+        this.el.zoomChip.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this.resetZoom();
+        });
     }
 
     /**
@@ -1668,6 +1937,8 @@ export class MarpVideoPlayer {
         // of this, and a stray drop or click here would fight it -- a
         // dropped file would replace what the host loaded.
         if (this.inputEnabled) {
+            this._wireZoomInput();
+
             // Listen on the root, not the canvas. The centre overlay is
             // `position: absolute; inset: 0`, so it covers the canvas
             // completely -- and it is shown until the first frame is
